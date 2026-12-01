@@ -19,7 +19,7 @@
 ## 核心特性
 
 - **单一聚合入口**：提供标准 OpenAI 兼容接口（`/v1/chat/completions`、`/v1/models`、`/v1/embeddings`），支持 SSE 流式输出与完整 CORS。
-- **官方剩余额度实时可见**：每次代理对话零额外损耗拦截 Mistral 响应头（`x-ratelimit-remaining-tokens-month`、`x-ratelimit-limit-tokens-month` 及分钟级限额），同时支持单键与全量低消耗测活（`max_tokens: 1`）即时刷新延迟与余额。
+- **官方预算与限额实时可见**：支持自动调用 Mistral 官方 `GET /v1/billing/budget` 与 `/api/vibe/whoami`，自动识别 **Vibe API Key（300 USD/月）** 与 **Studio API Key（30 USD/月）** 并直观展示实时剩余金额、百分比与重置日期；同时兼容解析 `x-ratelimit-*` 响应头展示月度/分钟 TPM 剩余。
 - **网关访问密钥管理（Client API Keys）**：直接在网页看板中创建、复制、重命名、停用与删除多把独立的客户端访问密钥，按设备统计调用次数与 Token 消耗；数据库仅存储 SHA-256 哈希，不存明文。
 - **三种智能调度策略**：支持「剩余额度优先（默认）」、「均匀轮询」、「顺序用完再切」，看板一键切换。
 - **无感故障转移与自动恢复**：遭遇 `429` 限流、`401/403` 密钥失效或 `5xx` 上游异常时，自动标记冷却并在同一次请求中无缝切换下一个可用账号；冷却到期与跨 UTC 自然月后自动解封。
@@ -155,7 +155,7 @@ npm run dev
 
 - 上游 Mistral Key 仅在 Worker 服务端转发时读取，管理接口与前端界面一律脱敏返回（如 `abcd••••wxyz`）。
 - 看板创建的网关访问密钥（Client API Keys）在数据库中仅存储 SHA-256 哈希，仅创建瞬间展示一次明文，支持单把停用与立即吊销。
-- 关于额度口径：Mistral 官方未向普通 API Key 开放现金充值余额查询接口，看板展示的剩余额度取自官方响应头返回的真实月度/分钟 Token 剩余量，并同步统计经由本网关产生的累计 Token 消耗。
+- 关于额度口径：支持通过 Mistral 官方 `GET /v1/billing/budget` 获取 Pro/Team 套餐自带的月度 Vibe 预算（如 300 USD/月）与 API 预算（如 30 USD/月）实时剩余金额及重置日期；无预算权限的账号自动回退展示官方响应头中的月度/分钟 Token 剩余量。
 
 ## 社区与鸣谢
 

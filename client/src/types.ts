@@ -2,6 +2,25 @@
 
 export type KeyStatus = 'unknown' | 'healthy' | 'cooldown' | 'exhausted' | 'invalid';
 export type RoutingStrategy = 'remaining_first' | 'round_robin' | 'sequential';
+export type MistralKeyType = 'vibe' | 'studio' | 'unknown';
+
+export interface BudgetBucket {
+  usagePercentage: number;
+  remainingPercentage: number;
+  initialBudget: number | null;
+  remainingBudget: number | null;
+  currency: string | null;
+  resetAt: string | null;
+  paygEnabled: boolean | null;
+}
+
+export interface KeyBudgetInfo {
+  keyType: MistralKeyType;
+  planName: string | null;
+  vibeBudget: BudgetBucket | null;
+  apiBudget: BudgetBucket | null;
+  fetchedAt: number;
+}
 
 export interface MaskedApiKey {
   id: number;
@@ -19,6 +38,7 @@ export interface MaskedApiKey {
   minute_limit_req: number | null;
   minute_remaining_req: number | null;
   raw_rate_headers: Record<string, string> | null;
+  budget_info: KeyBudgetInfo | null;
   total_requests: number;
   total_prompt_tokens: number;
   total_completion_tokens: number;
@@ -53,6 +73,10 @@ export interface DashboardSummary {
   availableKeys: number;
   totalClientKeys: number;
   enabledClientKeys: number;
+  keysWithBudget: number;
+  totalBudgetLimit: number;
+  totalBudgetRemaining: number;
+  budgetCurrency: string | null;
   keysWithMonthQuota: number;
   totalMonthLimit: number;
   totalMonthRemaining: number;

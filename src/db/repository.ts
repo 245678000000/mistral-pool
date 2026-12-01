@@ -1,6 +1,7 @@
 import type {
   ApiKeyRecord,
   ClientKeyRecord,
+  KeyBudgetInfo,
   PoolSettings,
   RateLimitInfo,
   RequestLogRecord,
@@ -59,6 +60,7 @@ export interface PoolRepository {
     rateLimit: RateLimitInfo | null,
     now: number,
   ): Promise<void>;
+  updateBudgetInfo(keyId: number, budgetInfo: KeyBudgetInfo, now: number): Promise<void>;
   listClientKeys(): Promise<ClientKeyRecord[]>;
   getClientKeyById(id: number): Promise<ClientKeyRecord | null>;
   findClientKeyByHash(keyHash: string): Promise<ClientKeyRecord | null>;
@@ -319,6 +321,27 @@ export class D1PoolRepository implements PoolRepository {
         keyId,
       )
       .run();
+  }
+
+  async updateBudgetInfo(keyId: number, budgetInfo: KeyBudgetInfo, now: number): Promise<void> {
+    const serialized = JSON.stringify(budgetInfo);
+    const runUpdate = () =>
+      this.db
+        .prepare('UPDATE api_keys SET budget_info = ?, updated_at = ? WHERE id = ?')
+        .bind(serialized, now, keyId)
+        .run();
+
+    try {
+      await runUpdate();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('no such column') && msg.toLowerCase().includes('budget_info')) {
+        await this.db.prepare('ALTER TABLE api_keys ADD COLUMN budget_info TEXT').run();
+        await runUpdate();
+      } else {
+        throw err;
+      }
+    }
   }
 
   async listClientKeys(): Promise<ClientKeyRecord[]> {

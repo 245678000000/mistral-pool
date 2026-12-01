@@ -80,7 +80,12 @@ export function AddKeyModal({ onClose, onCompleted }: AddKeyModalProps) {
         </div>
 
         {/* Tab 切换 */}
-        <div className="px-5 pt-4">
+        <div className="px-5 pt-4 space-y-3">
+          <div className="rounded-xl bg-[#FFF8F5] border border-[#F6D5C6] px-3 py-2 text-[11px] text-[#7C2D12] leading-relaxed">
+            <strong>小提示：</strong>导入从{' '}
+            <code className="font-mono bg-white/80 px-1 rounded">chat.mistral.ai/code/extensions</code> → Vibe CLI →{' '}
+            <strong>Advanced</strong> 复制的 <strong>Vibe API Key</strong> 可优先消耗每月 $300 额度；普通 API Key 消耗每月 $30 额度。测活后将自动识别类型并显示真实剩余预算。
+          </div>
           <div className="inline-flex p-1 rounded-xl bg-[#F3F2EE] text-xs font-medium">
             <button
               type="button"

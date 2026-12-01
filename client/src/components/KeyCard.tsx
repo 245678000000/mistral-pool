@@ -8,8 +8,8 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { formatRelativeTime, formatTokens } from '../api';
-import type { MaskedApiKey } from '../types';
+import { formatMoney, formatRelativeTime, formatResetDate, formatTokens } from '../api';
+import type { BudgetBucket, KeyBudgetInfo, MaskedApiKey } from '../types';
 
 interface KeyCardProps {
   item: MaskedApiKey;
@@ -20,6 +20,33 @@ interface KeyCardProps {
   onResetStatus: (item: MaskedApiKey) => void;
   onEdit: (item: MaskedApiKey) => void;
   onDelete: (item: MaskedApiKey) => void;
+}
+
+/** 挑选与 Key 类型匹配的活跃官方预算桶 */
+function pickActiveBudget(
+  info: KeyBudgetInfo | null,
+): { kind: 'vibe' | 'api'; bucket: BudgetBucket; secondary: { kind: 'vibe' | 'api'; bucket: BudgetBucket } | null } | null {
+  if (!info) return null;
+  if (info.keyType === 'vibe') {
+    if (info.vibeBudget) {
+      return {
+        kind: 'vibe',
+        bucket: info.vibeBudget,
+        secondary: info.apiBudget ? { kind: 'api', bucket: info.apiBudget } : null,
+      };
+    }
+    if (info.apiBudget) return { kind: 'api', bucket: info.apiBudget, secondary: null };
+    return null;
+  }
+  if (info.apiBudget) {
+    return {
+      kind: 'api',
+      bucket: info.apiBudget,
+      secondary: info.vibeBudget ? { kind: 'vibe', bucket: info.vibeBudget } : null,
+    };
+  }
+  if (info.vibeBudget) return { kind: 'vibe', bucket: info.vibeBudget, secondary: null };
+  return null;
 }
 
 export function KeyCard({
@@ -37,7 +64,6 @@ export function KeyCard({
       ? Math.ceil((item.cooldown_until - now) / 1000)
       : 0;
 
-  // 实时计算状态展示（冷却倒计时归零时在界面立即反映为待恢复）
   const effectiveStatus =
     !item.enabled
       ? 'disabled'
@@ -65,28 +91,47 @@ export function KeyCard({
     }
   })();
 
-  // 智能双口径进度条：优先展示官方月度剩余；若该账号层级仅返回分钟 TPM 限额，则主进度条直接展示每分钟剩余 Token
+  // 自动识别的 Key 类型微章（区分 Vibe $300 池 与 Studio API $30 池）
+  const keyTypeBadge = (() => {
+    const info = item.budget_info;
+    if (!info || info.keyType === 'unknown') return null;
+    if (info.keyType === 'vibe') {
+      return {
+        text: info.planName ? `Vibe · ${info.planName}` : 'Vibe Key',
+        cls: 'bg-[#FFF4EE] text-[#C94B1F] border-[#F6C8B3]',
+      };
+    }
+    return {
+      text: info.planName ? `API · ${info.planName}` : 'API Key',
+      cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
+    };
+  })();
+
+  // 三级智能进度条：官方真实预算 ($300 Vibe / $30 API) > 月度 Token > 每分钟 TPM
+  const activeBudget = pickActiveBudget(item.budget_info);
   const hasMonthQuota = item.month_remaining_tokens !== null;
   const hasMinuteQuota = item.minute_remaining_tokens !== null;
-  const primaryMode = hasMonthQuota ? 'month' : hasMinuteQuota ? 'minute' : 'none';
 
-  const primaryRemaining =
-    primaryMode === 'month'
-      ? item.month_remaining_tokens
-      : primaryMode === 'minute'
-        ? item.minute_remaining_tokens
-        : null;
-  const primaryLimit =
-    primaryMode === 'month'
-      ? item.month_limit_tokens
-      : primaryMode === 'minute'
-        ? item.minute_limit_tokens
-        : null;
+  const primaryMode = activeBudget
+    ? 'budget'
+    : hasMonthQuota
+      ? 'month'
+      : hasMinuteQuota
+        ? 'minute'
+        : 'none';
 
-  const primaryPct =
-    primaryRemaining !== null && primaryLimit && primaryLimit > 0
-      ? Math.min(100, Math.max(0, (primaryRemaining / primaryLimit) * 100))
-      : null;
+  const primaryPct = (() => {
+    if (primaryMode === 'budget' && activeBudget) {
+      return activeBudget.bucket.remainingPercentage;
+    }
+    if (primaryMode === 'month' && item.month_limit_tokens && item.month_limit_tokens > 0) {
+      return Math.min(100, Math.max(0, ((item.month_remaining_tokens ?? 0) / item.month_limit_tokens) * 100));
+    }
+    if (primaryMode === 'minute' && item.minute_limit_tokens && item.minute_limit_tokens > 0) {
+      return Math.min(100, Math.max(0, ((item.minute_remaining_tokens ?? 0) / item.minute_limit_tokens) * 100));
+    }
+    return null;
+  })();
 
   const progressBarColor =
     primaryPct === null
@@ -99,8 +144,9 @@ export function KeyCard({
 
   const totalUsedTokens = item.total_prompt_tokens + item.total_completion_tokens;
 
-  // 第一小格随主进度条互补显示：月度模式时补显示分钟 Token；分钟模式时补显示分钟请求数 RPM
-  const secondaryQuotaLabel = primaryMode === 'minute' ? '分钟剩余请求' : '分钟剩余 Token';
+  // 第一小格随主进度条互补显示
+  const secondaryQuotaLabel =
+    primaryMode === 'minute' ? '分钟剩余请求' : '分钟剩余 Token';
   const secondaryQuotaValue =
     primaryMode === 'minute'
       ? item.minute_remaining_req !== null
@@ -112,6 +158,8 @@ export function KeyCard({
         ? formatTokens(item.minute_remaining_tokens)
         : '—';
 
+  const resetLabel = activeBudget ? formatResetDate(activeBudget.bucket.resetAt) : null;
+
   return (
     <article
       className={`bg-white border rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition-all ${
@@ -121,10 +169,10 @@ export function KeyCard({
       }`}
     >
       <div>
-        {/* 头部：名称 + 状态徽章 + 实测延迟 */}
+        {/* 头部：名称 + 状态徽章 + Key 类型标签 + 实测延迟 */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center flex-wrap gap-1.5">
               <h3 className="text-base font-semibold text-[#1C1B18] truncate">{item.name}</h3>
               <span
                 className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border tabular-nums shrink-0 ${badge.cls}`}
@@ -136,6 +184,13 @@ export function KeyCard({
                 )}
                 {badge.text}
               </span>
+              {keyTypeBadge && (
+                <span
+                  className={`inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border shrink-0 ${keyTypeBadge.cls}`}
+                >
+                  {keyTypeBadge.text}
+                </span>
+              )}
             </div>
             <div className="mt-1 flex items-center gap-2 text-xs text-[#78746B]">
               <code className="font-mono text-[11px] bg-[#F5F4F0] px-1.5 py-0.5 rounded text-[#57534E]">
@@ -153,15 +208,19 @@ export function KeyCard({
           </div>
         </div>
 
-        {/* 核心区块：官方剩余额度（月度 / 分钟自动适配） */}
+        {/* 核心区块：官方真实预算 / 月度 Token / 分钟 TPM 智能进度条 */}
         <div className="mt-4 p-3.5 rounded-xl bg-[#FAF9F6] border border-[#EFECE6]">
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[11px] font-medium text-[#6B6860]">
-              {primaryMode === 'month'
-                ? '本月剩余 Token'
-                : primaryMode === 'minute'
-                  ? '每分钟剩余 Token (TPM)'
-                  : '官方剩余 Token'}
+              {primaryMode === 'budget' && activeBudget
+                ? activeBudget.kind === 'vibe'
+                  ? 'Vibe 预算剩余（对话/编程池）'
+                  : 'API 预算剩余（标准 API 池）'
+                : primaryMode === 'month'
+                  ? '本月剩余 Token'
+                  : primaryMode === 'minute'
+                    ? '每分钟剩余 Token (TPM)'
+                    : '官方剩余额度'}
             </span>
             {primaryPct !== null && (
               <span className="text-xs font-semibold tabular-nums text-[#1C1B18]">
@@ -170,14 +229,50 @@ export function KeyCard({
             )}
           </div>
 
-          {primaryMode !== 'none' ? (
+          {primaryMode === 'budget' && activeBudget ? (
             <>
               <div className="mt-1 flex items-baseline justify-between gap-2 tabular-nums">
                 <span className="text-xl font-semibold tracking-tight text-[#1C1B18]">
-                  {formatTokens(primaryRemaining)}
+                  {activeBudget.bucket.remainingBudget !== null
+                    ? formatMoney(activeBudget.bucket.remainingBudget, activeBudget.bucket.currency)
+                    : `剩余 ${activeBudget.bucket.remainingPercentage.toFixed(1)}%`}
                 </span>
-                {primaryLimit !== null && (
-                  <span className="text-xs text-[#78746B]">/ {formatTokens(primaryLimit)}</span>
+                {activeBudget.bucket.initialBudget !== null && (
+                  <span className="text-xs text-[#78746B]">
+                    / {formatMoney(activeBudget.bucket.initialBudget, activeBudget.bucket.currency)}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 h-2 w-full bg-[#E9E6DE] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${progressBarColor}`}
+                  style={{ width: `${primaryPct ?? 100}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#78746B] tabular-nums">
+                <span>
+                  {activeBudget.secondary && activeBudget.secondary.bucket.remainingBudget !== null
+                    ? `${activeBudget.secondary.kind === 'vibe' ? 'Vibe' : 'API'} 池另剩 ${formatMoney(
+                        activeBudget.secondary.bucket.remainingBudget,
+                        activeBudget.secondary.bucket.currency,
+                      )}`
+                    : `已用 ${activeBudget.bucket.usagePercentage.toFixed(1)}%`}
+                </span>
+                {resetLabel && <span>{resetLabel}</span>}
+              </div>
+            </>
+          ) : primaryMode === 'month' || primaryMode === 'minute' ? (
+            <>
+              <div className="mt-1 flex items-baseline justify-between gap-2 tabular-nums">
+                <span className="text-xl font-semibold tracking-tight text-[#1C1B18]">
+                  {formatTokens(
+                    primaryMode === 'month' ? item.month_remaining_tokens : item.minute_remaining_tokens,
+                  )}
+                </span>
+                {(primaryMode === 'month' ? item.month_limit_tokens : item.minute_limit_tokens) !== null && (
+                  <span className="text-xs text-[#78746B]">
+                    / {formatTokens(primaryMode === 'month' ? item.month_limit_tokens : item.minute_limit_tokens)}
+                  </span>
                 )}
               </div>
               <div className="mt-2 h-2 w-full bg-[#E9E6DE] rounded-full overflow-hidden">

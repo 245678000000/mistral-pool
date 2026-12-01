@@ -18,6 +18,7 @@ function makeKey(overrides: Partial<ApiKeyRecord> & { id: number; name: string }
     minute_limit_req: 60,
     minute_remaining_req: 60,
     raw_rate_headers: null,
+    budget_info: null,
     total_requests: 0,
     total_prompt_tokens: 0,
     total_completion_tokens: 0,
@@ -51,6 +52,26 @@ describe('selectCandidateKeys 调度器', () => {
       makeKey({ id: 1, name: 'small-500k', month_remaining_tokens: null, minute_remaining_tokens: 499_000 }),
       makeKey({ id: 2, name: 'large-10m', month_remaining_tokens: null, minute_remaining_tokens: 10_000_000 }),
       makeKey({ id: 3, name: 'mid-2m', month_remaining_tokens: null, minute_remaining_tokens: 2_000_000 }),
+    ];
+
+    const ordered = selectCandidateKeys(keys, 'remaining_first', now);
+    expect(ordered.map((k) => k.id)).toEqual([2, 3, 1]);
+  });
+
+  it('当账号采集到官方美元预算时，remaining_first 优先按剩余预算金额降序调度', () => {
+    const mkBudget = (keyType: 'vibe' | 'studio', rem: number, total: number) =>
+      JSON.stringify({
+        keyType,
+        planName: 'Pro',
+        vibeBudget: keyType === 'vibe' ? { usagePercentage: ((total - rem) / total) * 100, remainingPercentage: (rem / total) * 100, initialBudget: total, remainingBudget: rem, currency: 'USD', resetAt: null, paygEnabled: false } : null,
+        apiBudget: keyType === 'studio' ? { usagePercentage: ((total - rem) / total) * 100, remainingPercentage: (rem / total) * 100, initialBudget: total, remainingBudget: rem, currency: 'USD', resetAt: null, paygEnabled: false } : null,
+        fetchedAt: now,
+      });
+
+    const keys = [
+      makeKey({ id: 1, name: 'api-30', budget_info: mkBudget('studio', 25, 30) }),
+      makeKey({ id: 2, name: 'vibe-290', budget_info: mkBudget('vibe', 290, 300) }),
+      makeKey({ id: 3, name: 'vibe-150', budget_info: mkBudget('vibe', 150, 300) }),
     ];
 
     const ordered = selectCandidateKeys(keys, 'remaining_first', now);

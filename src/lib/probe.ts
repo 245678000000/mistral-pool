@@ -1,7 +1,8 @@
 import type { PoolRepository } from '../db/repository';
+import { fetchKeyBudgetInfo } from './billing';
 import { parseRateLimitHeaders } from './rate-limit-parser';
 import { extractUsageFromObject } from './sse-usage';
-import type { ApiKeyRecord, UsageInfo } from '../types';
+import type { ApiKeyRecord, KeyBudgetInfo, UsageInfo } from '../types';
 
 const DEFAULT_429_COOLDOWN_MS = 60_000;
 const DEFAULT_5XX_COOLDOWN_MS = 30_000;
@@ -14,12 +15,13 @@ export interface ProbeResult {
   latencyMs: number;
   monthRemainingTokens: number | null;
   monthLimitTokens: number | null;
+  budgetInfo: KeyBudgetInfo | null;
   error: string | null;
 }
 
 /**
  * 对单个 Mistral Key 发起极低消耗测活探针（仅输出 1 个 token）：
- * 拉取官方实时响应头中的月度/分钟剩余额度与真实网络延迟，更新数据库状态
+ * 同时拉取官方实时限额响应头、Vibe/API Key 类型与 /v1/billing/budget 真实剩余预算
  */
 export async function probeSingleKey(
   repo: PoolRepository,
@@ -30,6 +32,9 @@ export async function probeSingleKey(
 ): Promise<ProbeResult> {
   const url = `${upstreamBaseUrl.replace(/\/+$/, '')}/v1/chat/completions`;
   const startedAt = Date.now();
+
+  // 并发拉取官方预算（$300 Vibe / $30 API）与聊天探针，不增加额外等待时间
+  const budgetPromise = fetchKeyBudgetInfo(key.api_key, upstreamBaseUrl, fetchImpl, startedAt);
 
   let resp: Response;
   try {
@@ -51,6 +56,10 @@ export async function probeSingleKey(
     const latencyMs = Math.max(1, now - startedAt);
     const msg = err instanceof Error ? err.message : '探针连接失败';
     await repo.recordFailure(key.id, 'cooldown', now + DEFAULT_5XX_COOLDOWN_MS, msg, null, now);
+    const budgetInfo = await budgetPromise.catch(() => null);
+    if (budgetInfo) {
+      await repo.updateBudgetInfo(key.id, budgetInfo, now);
+    }
     return {
       keyId: key.id,
       name: key.name,
@@ -59,6 +68,7 @@ export async function probeSingleKey(
       latencyMs,
       monthRemainingTokens: key.month_remaining_tokens,
       monthLimitTokens: key.month_limit_tokens,
+      budgetInfo,
       error: msg,
     };
   }
@@ -66,6 +76,11 @@ export async function probeSingleKey(
   const now = Date.now();
   const latencyMs = Math.max(1, now - startedAt);
   const rateLimit = parseRateLimitHeaders(resp.headers, now);
+  const budgetInfo = await budgetPromise.catch(() => null);
+
+  if (budgetInfo) {
+    await repo.updateBudgetInfo(key.id, budgetInfo, now);
+  }
 
   if (resp.ok) {
     let usage: UsageInfo = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -86,13 +101,16 @@ export async function probeSingleKey(
       latencyMs,
       monthRemainingTokens: rateLimit.monthRemainingTokens ?? key.month_remaining_tokens,
       monthLimitTokens: rateLimit.monthLimitTokens ?? key.month_limit_tokens,
+      budgetInfo,
       error: null,
     };
   }
 
   const errBody = (await resp.text().catch(() => '')).slice(0, 300) || `HTTP ${resp.status}`;
 
-  if (resp.status === 429) {
+  if (resp.status === 402) {
+    await repo.recordFailure(key.id, 'exhausted', null, errBody, rateLimit, now);
+  } else if (resp.status === 429) {
     const exhausted = rateLimit.monthRemainingTokens === 0;
     await repo.recordFailure(
       key.id,
@@ -116,6 +134,7 @@ export async function probeSingleKey(
     latencyMs,
     monthRemainingTokens: rateLimit.monthRemainingTokens ?? key.month_remaining_tokens,
     monthLimitTokens: rateLimit.monthLimitTokens ?? key.month_limit_tokens,
+    budgetInfo,
     error: errBody,
   };
 }
@@ -143,6 +162,7 @@ export async function probeAllEnabledKeys(
       latencyMs: 0,
       monthRemainingTokens: key.month_remaining_tokens,
       monthLimitTokens: key.month_limit_tokens,
+      budgetInfo: null,
       error: item.reason instanceof Error ? item.reason.message : '测活执行异常',
     };
   });

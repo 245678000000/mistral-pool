@@ -9,6 +9,7 @@ import { probeSingleKey } from '../src/lib/probe';
 import type {
   ApiKeyRecord,
   ClientKeyRecord,
+  KeyBudgetInfo,
   PoolSettings,
   RateLimitInfo,
   RequestLogRecord,
@@ -47,6 +48,7 @@ class MemoryPoolRepository implements PoolRepository {
       minute_limit_req: partial.minute_limit_req ?? null,
       minute_remaining_req: partial.minute_remaining_req ?? null,
       raw_rate_headers: partial.raw_rate_headers ?? null,
+      budget_info: partial.budget_info ?? null,
       total_requests: partial.total_requests ?? 0,
       total_prompt_tokens: partial.total_prompt_tokens ?? 0,
       total_completion_tokens: partial.total_completion_tokens ?? 0,
@@ -153,6 +155,13 @@ class MemoryPoolRepository implements PoolRepository {
     }
   }
 
+  async updateBudgetInfo(keyId: number, budgetInfo: KeyBudgetInfo, now: number): Promise<void> {
+    const key = this.keys.find((k) => k.id === keyId);
+    if (!key) return;
+    key.budget_info = JSON.stringify(budgetInfo);
+    key.updated_at = now;
+  }
+
   async listClientKeys(): Promise<ClientKeyRecord[]> {
     return this.clientKeys.map((k) => ({ ...k }));
   }
@@ -245,7 +254,10 @@ describe('handleProxyRequest 代理转发与故障转移', () => {
     const calls: string[] = [];
     const pendingTasks: Promise<unknown>[] = [];
 
-    const mockFetch: typeof fetch = async (_url, init) => {
+    const mockFetch: typeof fetch = async (url, init) => {
+      if (String(url).includes('/billing/') || String(url).includes('/whoami')) {
+        return new Response('', { status: 404 });
+      }
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       calls.push(auth);
       if (auth === 'Bearer sk-1') {
@@ -406,8 +418,23 @@ describe('handleProxyRequest 代理转发与故障转移', () => {
       month_remaining_tokens: null,
     });
 
-    const mockFetch: typeof fetch = async () =>
-      new Response(
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/api/vibe/whoami')) {
+        return new Response(JSON.stringify({ plan_name: 'Pro' }), { status: 200 });
+      }
+      if (url.includes('/v1/billing/budget')) {
+        return new Response(
+          JSON.stringify({
+            vibe_budget: { usage_percentage: 5, initial_budget: 300, currency: 'USD', reset_at: '2027-01-01T00:00:00Z', payg_enabled: false },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/v1/billing/subscription')) {
+        return new Response('{}', { status: 200 });
+      }
+      return new Response(
         JSON.stringify({
           choices: [{ message: { content: 'H' } }],
           usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 },
@@ -423,6 +450,7 @@ describe('handleProxyRequest 代理转发与故障转移', () => {
           },
         },
       );
+    };
 
     const res = await probeSingleKey(repo, k1, 'mistral-small-latest', 'https://api.mistral.ai', mockFetch);
     expect(res.ok).toBe(true);
@@ -431,6 +459,53 @@ describe('handleProxyRequest 代理转发与故障转移', () => {
     expect(updated?.month_limit_tokens).toBe(1_000_000_000);
     expect(updated?.month_remaining_tokens).toBe(999_999_995);
     expect(updated?.latency_ms).not.toBeNull();
+    expect(res.budgetInfo?.keyType).toBe('vibe');
+    expect(res.budgetInfo?.vibeBudget?.remainingBudget).toBe(285);
     expect(repo.logs.length).toBe(0);
+  });
+
+  it('遇到 402 预算耗尽时自动标记本月耗尽并无缝切下一个可用 Key', async () => {
+    const repo = new MemoryPoolRepository();
+    const k1 = repo.seedKey({ name: 'vibe 1', api_key: 'sk-v1', month_remaining_tokens: 900_000 });
+    const k2 = repo.seedKey({ name: 'vibe 2', api_key: 'sk-v2', month_remaining_tokens: 800_000 });
+    const pending: Promise<unknown>[] = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/billing/') || url.includes('/whoami')) {
+        return new Response('', { status: 404 });
+      }
+      const auth = new Headers(init?.headers).get('authorization');
+      if (auth === 'Bearer sk-v1') {
+        return new Response(JSON.stringify({ message: 'Monthly budget exceeded' }), { status: 402 });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'fallback ok' } }],
+          usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const req = new Request('https://example.workers.dev/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'mistral-large-4', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+
+    const resp = await handleProxyRequest({
+      request: req,
+      upstreamBaseUrl: 'https://api.mistral.ai',
+      repo,
+      waitUntil: (p) => pending.push(p),
+      fetchImpl: mockFetch,
+    });
+    await Promise.all(pending);
+
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get('x-mistral-pool-key')).toBe('vibe 2');
+    expect((await repo.getKeyById(k1.id))?.status).toBe('exhausted');
+    expect((await repo.getKeyById(k2.id))?.status).toBe('healthy');
   });
 });

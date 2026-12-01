@@ -4,6 +4,29 @@ export type KeyStatus = 'unknown' | 'healthy' | 'cooldown' | 'exhausted' | 'inva
 
 export type RoutingStrategy = 'remaining_first' | 'round_robin' | 'sequential';
 
+/** 自动识别的 Mistral Key 类型：vibe 消耗 $300 池，studio 消耗 $30 池 */
+export type MistralKeyType = 'vibe' | 'studio' | 'unknown';
+
+/** 单个官方预算桶（如 vibe_budget 或 api_budget） */
+export interface BudgetBucket {
+  usagePercentage: number; // 0 ~ 100
+  remainingPercentage: number; // 0 ~ 100
+  initialBudget: number | null;
+  remainingBudget: number | null;
+  currency: string | null; // 如 "USD" / "EUR"
+  resetAt: string | null; // ISO 时间字符串
+  paygEnabled: boolean | null;
+}
+
+/** 从 Mistral 官方 billing/budget 与 whoami 采集的完整预算快照 */
+export interface KeyBudgetInfo {
+  keyType: MistralKeyType;
+  planName: string | null;
+  vibeBudget: BudgetBucket | null;
+  apiBudget: BudgetBucket | null;
+  fetchedAt: number;
+}
+
 /** 数据库中完整存储的上游 Mistral API Key 记录 */
 export interface ApiKeyRecord {
   id: number;
@@ -21,6 +44,7 @@ export interface ApiKeyRecord {
   minute_limit_req: number | null;
   minute_remaining_req: number | null;
   raw_rate_headers: string | null;
+  budget_info: string | null;
   total_requests: number;
   total_prompt_tokens: number;
   total_completion_tokens: number;
@@ -33,10 +57,11 @@ export interface ApiKeyRecord {
 }
 
 /** 返回给前端看板的脱敏上游 API Key 视图（绝不包含明文 api_key） */
-export interface MaskedApiKey extends Omit<ApiKeyRecord, 'api_key' | 'enabled' | 'raw_rate_headers'> {
+export interface MaskedApiKey extends Omit<ApiKeyRecord, 'api_key' | 'enabled' | 'raw_rate_headers' | 'budget_info'> {
   masked_key: string;
   enabled: boolean;
   raw_rate_headers: Record<string, string> | null;
+  budget_info: KeyBudgetInfo | null;
 }
 
 /** 数据库中存储的下游客户端访问网关密钥记录（仅存哈希，不存明文） */

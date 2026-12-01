@@ -144,8 +144,28 @@ export function formatClock(ts: number): string {
   return `${mm}-${dd} ${hh}:${mi}:${ss}`;
 }
 
+/** 格式化美元/欧元官方预算金额（如 $294.00 / €255.00） */
+export function formatMoney(amount: number | null | undefined, currency: string | null | undefined): string {
+  if (amount === null || amount === undefined) return '—';
+  const cur = (currency || 'USD').toUpperCase();
+  const symbol = cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$';
+  return `${symbol}${amount.toLocaleString('en-US', {
+    minimumFractionDigits: amount >= 100 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** 格式化重置日期（如 2027-01-01T00:00:00Z -> 1月1日重置） */
+export function formatResetDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return null;
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}月${d.getDate()}日重置`;
+}
+
 export const STRATEGY_LABELS: Record<RoutingStrategy, { label: string; desc: string }> = {
-  remaining_first: { label: '剩余额度优先', desc: '优先用本月剩余 Token 最多的账号' },
+  remaining_first: { label: '剩余额度优先', desc: '优先用剩余预算或剩余 Token 最多的账号' },
   round_robin: { label: '均匀轮询', desc: '按最久未使用顺序轮流分摊流量' },
   sequential: { label: '顺序用完再切', desc: '按优先级依次消耗，限流或耗尽自动切下一个' },
 };

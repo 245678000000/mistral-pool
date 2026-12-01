@@ -1,4 +1,5 @@
 import type { PoolRepository } from '../db/repository';
+import { fetchKeyBudgetInfo, parseStoredBudgetInfo } from './billing';
 import { parseRateLimitHeaders } from './rate-limit-parser';
 import { selectCandidateKeys } from './scheduler';
 import { createSseUsageTap, extractUsageFromObject } from './sse-usage';
@@ -7,6 +8,8 @@ import type { ApiKeyRecord, UsageInfo } from '../types';
 const DEFAULT_429_COOLDOWN_MS = 60_000;
 const DEFAULT_5XX_COOLDOWN_MS = 30_000;
 const MAX_FAILOVER_ATTEMPTS = 10;
+// 聊天成功后在后台静默刷新官方预算的最小间隔（10 分钟），零首字延迟且实时同步余额变化
+const BUDGET_REFRESH_INTERVAL_MS = 10 * 60_000;
 
 const HOP_BY_HOP_HEADERS = new Set([
   'host',
@@ -227,6 +230,17 @@ export async function handleProxyRequest(params: ProxyRequestParams): Promise<Re
         if (clientKey?.id !== null && clientKey?.id !== undefined) {
           tasks.push(repo.recordClientKeyUsage(clientKey.id, usage.totalTokens, now));
         }
+
+        // 若该 Key 距上次预算同步已超 10 分钟（或尚未采集），后台异步顺手拉取最新 $300 / $30 官方剩余预算
+        const storedBudget = parseStoredBudgetInfo(key.budget_info);
+        if (!storedBudget || now - storedBudget.fetchedAt >= BUDGET_REFRESH_INTERVAL_MS) {
+          tasks.push(
+            fetchKeyBudgetInfo(key.api_key, baseUrl, fetchFn, now)
+              .then((info) => (info ? repo.updateBudgetInfo(key.id, info, now) : undefined))
+              .catch(() => undefined),
+          );
+        }
+
         waitUntil(Promise.all(tasks));
       };
 
@@ -257,7 +271,16 @@ export async function handleProxyRequest(params: ProxyRequestParams): Promise<Re
       });
     }
 
-    // 2. 限流或月度额度耗尽（429）：标记冷却/耗尽并自动切下一个 Key
+    // 2. 本月官方预算耗尽（402 Payment Required）：标记本月已耗尽并自动切下一个 Key
+    if (upstreamResp.status === 402) {
+      sawRateLimit = true;
+      const errMsg = await readShortError(upstreamResp);
+      failureNotes.push(`${key.name}: 402 本月预算已耗尽`);
+      await repo.recordFailure(key.id, 'exhausted', null, errMsg, rateLimit, now);
+      continue;
+    }
+
+    // 3. 限流或月度额度耗尽（429）：标记冷却/耗尽并自动切下一个 Key
     if (upstreamResp.status === 429) {
       sawRateLimit = true;
       const errMsg = await readShortError(upstreamResp);

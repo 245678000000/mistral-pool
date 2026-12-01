@@ -12,6 +12,7 @@ import {
   verifyAdminPassword,
   verifySessionToken,
 } from '../lib/auth';
+import { getActiveBudgetBucket, parseStoredBudgetInfo } from '../lib/billing';
 import { probeAllEnabledKeys, probeSingleKey } from '../lib/probe';
 import { handleProxyRequest } from '../lib/proxy';
 import { isKeyEligible } from '../lib/scheduler';
@@ -30,12 +31,14 @@ function toMaskedKey(record: ApiKeyRecord): MaskedApiKey {
     }
   }
 
-  const { api_key, enabled, raw_rate_headers: _raw, ...rest } = record;
+  const budgetInfo = parseStoredBudgetInfo(record.budget_info);
+  const { api_key, enabled, raw_rate_headers: _raw, budget_info: _budget, ...rest } = record;
   return {
     ...rest,
     masked_key: maskApiKey(api_key),
     enabled: enabled === 1,
     raw_rate_headers: rawHeaders,
+    budget_info: budgetInfo,
   };
 }
 
@@ -166,6 +169,10 @@ export function createAdminRoutes() {
     let totalMinuteLimit = 0;
     let totalMinuteRemaining = 0;
     let keysWithMinuteQuota = 0;
+    let keysWithBudget = 0;
+    let totalBudgetLimit = 0;
+    let totalBudgetRemaining = 0;
+    let budgetCurrency: string | null = null;
     let totalAllTimeRequests = 0;
     let totalAllTimeTokens = 0;
 
@@ -186,6 +193,21 @@ export function createAdminRoutes() {
           totalMinuteLimit += k.minute_limit_tokens;
         }
       }
+      if (k.enabled === 1) {
+        const activeBudget = getActiveBudgetBucket(parseStoredBudgetInfo(k.budget_info));
+        if (activeBudget && activeBudget.bucket.remainingBudget !== null && activeBudget.bucket.initialBudget !== null) {
+          if (!budgetCurrency) {
+            budgetCurrency = activeBudget.bucket.currency || 'USD';
+          }
+          // 仅汇总同一币种的活跃预算，防止不同币种直接相加失真
+          const cur = activeBudget.bucket.currency || 'USD';
+          if (cur === budgetCurrency) {
+            keysWithBudget += 1;
+            totalBudgetLimit = Number((totalBudgetLimit + activeBudget.bucket.initialBudget).toFixed(4));
+            totalBudgetRemaining = Number((totalBudgetRemaining + activeBudget.bucket.remainingBudget).toFixed(4));
+          }
+        }
+      }
     }
 
     const reqUrlObj = new URL(c.req.url);
@@ -203,6 +225,10 @@ export function createAdminRoutes() {
         availableKeys,
         totalClientKeys: clientKeys.length,
         enabledClientKeys,
+        keysWithBudget,
+        totalBudgetLimit,
+        totalBudgetRemaining,
+        budgetCurrency,
         keysWithMonthQuota,
         totalMonthLimit,
         totalMonthRemaining,

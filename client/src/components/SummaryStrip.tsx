@@ -1,5 +1,5 @@
 import { Activity, Gauge, Layers, Zap } from 'lucide-react';
-import { formatTokens } from '../api';
+import { formatMoney, formatTokens } from '../api';
 import type { DashboardSummary } from '../types';
 
 interface SummaryStripProps {
@@ -7,23 +7,42 @@ interface SummaryStripProps {
 }
 
 export function SummaryStrip({ summary }: SummaryStripProps) {
-  // 优先展示月度汇总；当账号仅返回分钟 TPM 限额头时自动切换为汇总分钟可用额度
-  const useMonth = summary.keysWithMonthQuota > 0;
-  const useMinute = !useMonth && summary.keysWithMinuteQuota > 0;
+  // 三级智能汇总：优先展示官方真实美元/欧元剩余预算 -> 月度剩余 Token -> 每分钟剩余 TPM
+  const useBudget = summary.keysWithBudget > 0 && summary.totalBudgetLimit > 0;
+  const useMonth = !useBudget && summary.keysWithMonthQuota > 0;
+  const useMinute = !useBudget && !useMonth && summary.keysWithMinuteQuota > 0;
 
-  const quotaTitle = useMonth ? '汇总本月剩余 Token' : useMinute ? '汇总分钟剩余额度 (TPM)' : '汇总剩余 Token';
-  const quotaRemaining = useMonth
-    ? summary.totalMonthRemaining
-    : useMinute
-      ? summary.totalMinuteRemaining
-      : null;
-  const quotaLimit = useMonth ? summary.totalMonthLimit : useMinute ? summary.totalMinuteLimit : 0;
-  const quotaCollected = useMonth ? summary.keysWithMonthQuota : summary.keysWithMinuteQuota;
+  const quotaTitle = useBudget
+    ? '汇总官方剩余预算'
+    : useMonth
+      ? '汇总本月剩余 Token'
+      : useMinute
+        ? '汇总分钟剩余额度 (TPM)'
+        : '汇总剩余额度';
 
-  const pct =
-    quotaRemaining !== null && quotaLimit > 0
-      ? Math.min(100, Math.max(0, (quotaRemaining / quotaLimit) * 100))
-      : null;
+  const primaryDisplay = useBudget
+    ? formatMoney(summary.totalBudgetRemaining, summary.budgetCurrency)
+    : useMonth
+      ? formatTokens(summary.totalMonthRemaining)
+      : useMinute
+        ? formatTokens(summary.totalMinuteRemaining)
+        : '待刷新';
+
+  const pct = useBudget
+    ? Math.min(100, Math.max(0, (summary.totalBudgetRemaining / summary.totalBudgetLimit) * 100))
+    : useMonth && summary.totalMonthLimit > 0
+      ? Math.min(100, Math.max(0, (summary.totalMonthRemaining / summary.totalMonthLimit) * 100))
+      : useMinute && summary.totalMinuteLimit > 0
+        ? Math.min(100, Math.max(0, (summary.totalMinuteRemaining / summary.totalMinuteLimit) * 100))
+        : null;
+
+  const subCaption = useBudget
+    ? `已采集 ${summary.keysWithBudget}/${summary.enabledKeys} 个 · 总预算 ${formatMoney(summary.totalBudgetLimit, summary.budgetCurrency)}`
+    : useMonth
+      ? `已采集 ${summary.keysWithMonthQuota}/${summary.enabledKeys} 个 · 总限额 ${formatTokens(summary.totalMonthLimit)}`
+      : useMinute
+        ? `已采集 ${summary.keysWithMinuteQuota}/${summary.enabledKeys} 个 · 总限额 ${formatTokens(summary.totalMinuteLimit)}`
+        : '点击“全部测活刷新”获取官方剩余';
 
   return (
     <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -44,7 +63,7 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
         </p>
       </div>
 
-      {/* 汇总剩余额度（月度 / 分钟自动适配） */}
+      {/* 汇总剩余额度（官方预算 / 月度 / 分钟自动适配） */}
       <div className="bg-white border border-[#E6E4DD] rounded-2xl p-4 sm:p-5">
         <div className="flex items-center justify-between text-xs text-[#6B6860] mb-2">
           <span>{quotaTitle}</span>
@@ -52,7 +71,7 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
         </div>
         <div className="flex items-baseline justify-between gap-2 tabular-nums">
           <span className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1C1B18]">
-            {quotaRemaining !== null ? formatTokens(quotaRemaining) : '待刷新'}
+            {primaryDisplay}
           </span>
           {pct !== null && (
             <span className="text-xs font-medium text-[#E05A2B]">{pct.toFixed(1)}%</span>
@@ -66,12 +85,10 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
                 style={{ width: `${pct}%` }}
               />
             </div>
-            <p className="mt-1 text-[11px] text-[#78746B] tabular-nums">
-              已采集 {quotaCollected}/{summary.enabledKeys} 个 · 总限额 {formatTokens(quotaLimit)}
-            </p>
+            <p className="mt-1 text-[11px] text-[#78746B] tabular-nums">{subCaption}</p>
           </div>
         ) : (
-          <p className="mt-1.5 text-[11px] text-[#78746B]">点击“全部测活刷新”获取官方剩余</p>
+          <p className="mt-1.5 text-[11px] text-[#78746B]">{subCaption}</p>
         )}
       </div>
 
