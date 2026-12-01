@@ -173,6 +173,7 @@ export function createAdminRoutes() {
     let totalBudgetLimit = 0;
     let totalBudgetRemaining = 0;
     let budgetCurrency: string | null = null;
+    const budgetByCurrency = new Map<string, { currency: string; remaining: number; limit: number; count: number }>();
     let totalAllTimeRequests = 0;
     let totalAllTimeTokens = 0;
 
@@ -196,18 +197,22 @@ export function createAdminRoutes() {
       if (k.enabled === 1) {
         const activeBudget = getActiveBudgetBucket(parseStoredBudgetInfo(k.budget_info));
         if (activeBudget && activeBudget.bucket.remainingBudget !== null && activeBudget.bucket.initialBudget !== null) {
-          if (!budgetCurrency) {
-            budgetCurrency = activeBudget.bucket.currency || 'USD';
-          }
-          // 仅汇总同一币种的活跃预算，防止不同币种直接相加失真
           const cur = activeBudget.bucket.currency || 'USD';
-          if (cur === budgetCurrency) {
-            keysWithBudget += 1;
-            totalBudgetLimit = Number((totalBudgetLimit + activeBudget.bucket.initialBudget).toFixed(4));
-            totalBudgetRemaining = Number((totalBudgetRemaining + activeBudget.bucket.remainingBudget).toFixed(4));
-          }
+          const prev = budgetByCurrency.get(cur) ?? { currency: cur, remaining: 0, limit: 0, count: 0 };
+          prev.remaining = Number((prev.remaining + activeBudget.bucket.remainingBudget).toFixed(4));
+          prev.limit = Number((prev.limit + activeBudget.bucket.initialBudget).toFixed(4));
+          prev.count += 1;
+          budgetByCurrency.set(cur, prev);
+          keysWithBudget += 1;
         }
       }
+    }
+
+    const budgetTotalsByCurrency = [...budgetByCurrency.values()].sort((a, b) => b.limit - a.limit);
+    if (budgetTotalsByCurrency.length > 0) {
+      budgetCurrency = budgetTotalsByCurrency[0].currency;
+      totalBudgetLimit = budgetTotalsByCurrency[0].limit;
+      totalBudgetRemaining = budgetTotalsByCurrency[0].remaining;
     }
 
     const reqUrlObj = new URL(c.req.url);
@@ -229,6 +234,7 @@ export function createAdminRoutes() {
         totalBudgetLimit,
         totalBudgetRemaining,
         budgetCurrency,
+        budgetTotalsByCurrency,
         keysWithMonthQuota,
         totalMonthLimit,
         totalMonthRemaining,

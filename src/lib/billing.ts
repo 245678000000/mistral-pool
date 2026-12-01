@@ -121,20 +121,43 @@ export async function fetchKeyBudgetInfo(
   const vibeBudget = budgetJson ? parseBudgetBucket(budgetJson.vibe_budget) : null;
   const apiBudget = budgetJson ? parseBudgetBucket(budgetJson.api_budget) : null;
 
+  const rawPlanType =
+    whoamiRes.data && typeof whoamiRes.data.plan_type === 'string'
+      ? whoamiRes.data.plan_type.trim().toLowerCase()
+      : null;
+
+  const rawPlan =
+    (whoamiRes.data && typeof whoamiRes.data.plan_name === 'string' ? whoamiRes.data.plan_name.trim() : null) ??
+    (subJson && typeof subJson.plan_name === 'string' ? subJson.plan_name.trim() : null) ??
+    (subJson && typeof subJson.plan === 'string' ? subJson.plan.trim() : null) ??
+    (subJson && typeof subJson.tier === 'string' ? subJson.tier.trim() : null);
+
+  // 依据 Mistral 官方 AccountPlanKind (api / chat / mistral_code) 精准识别 Key 归属的扣费池：
+  // - chat / mistral_code => Vibe API Key（消耗 $300 / €255 Vibe 池）
+  // - api                 => 普通 Studio API Key（消耗 $30 / €25.50 API 池）
   let keyType: MistralKeyType = 'unknown';
-  if (whoamiRes.isVibe === true) {
+  if (rawPlanType === 'chat' || rawPlanType === 'mistral_code') {
     keyType = 'vibe';
+  } else if (rawPlanType === 'api') {
+    keyType = 'studio';
   } else if (whoamiRes.isVibe === false) {
     keyType = 'studio';
+  } else if (rawPlan) {
+    const upperPlan = rawPlan.toUpperCase();
+    if (upperPlan === 'FREE' || upperPlan === 'PAY_AS_YOU_GO' || upperPlan === 'EXPERIMENT' || upperPlan.startsWith('API')) {
+      keyType = 'studio';
+    } else if (
+      upperPlan === 'INDIVIDUAL' ||
+      upperPlan === 'PRO' ||
+      upperPlan === 'TEAM' ||
+      upperPlan === 'ENTERPRISE' ||
+      upperPlan === 'EDUCATION'
+    ) {
+      keyType = 'vibe';
+    }
   } else if (vibeBudget && !apiBudget) {
     keyType = 'vibe';
   }
-
-  const rawPlan =
-    (whoamiRes.data && typeof whoamiRes.data.plan_name === 'string' ? whoamiRes.data.plan_name : null) ??
-    (subJson && typeof subJson.plan_name === 'string' ? subJson.plan_name : null) ??
-    (subJson && typeof subJson.plan === 'string' ? subJson.plan : null) ??
-    (subJson && typeof subJson.tier === 'string' ? subJson.tier : null);
 
   // 如果全部接口都没返回任何有效信息（例如自定义 Mock 环境或无预算权限），返回 null 保留原有展示
   if (keyType === 'unknown' && !vibeBudget && !apiBudget && !rawPlan) {

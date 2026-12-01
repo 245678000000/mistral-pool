@@ -77,6 +77,7 @@ export interface DashboardSummary {
   totalBudgetLimit: number;
   totalBudgetRemaining: number;
   budgetCurrency: string | null;
+  budgetTotalsByCurrency?: Array<{ currency: string; remaining: number; limit: number; count: number }>;
   keysWithMonthQuota: number;
   totalMonthLimit: number;
   totalMonthRemaining: number;

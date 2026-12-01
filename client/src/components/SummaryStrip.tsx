@@ -8,7 +8,8 @@ interface SummaryStripProps {
 
 export function SummaryStrip({ summary }: SummaryStripProps) {
   // 三级智能汇总：优先展示官方真实美元/欧元剩余预算 -> 月度剩余 Token -> 每分钟剩余 TPM
-  const useBudget = summary.keysWithBudget > 0 && summary.totalBudgetLimit > 0;
+  const byCurrency = summary.budgetTotalsByCurrency ?? [];
+  const useBudget = summary.keysWithBudget > 0 && (byCurrency.length > 0 || summary.totalBudgetLimit > 0);
   const useMonth = !useBudget && summary.keysWithMonthQuota > 0;
   const useMinute = !useBudget && !useMonth && summary.keysWithMinuteQuota > 0;
 
@@ -21,7 +22,9 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
         : '汇总剩余额度';
 
   const primaryDisplay = useBudget
-    ? formatMoney(summary.totalBudgetRemaining, summary.budgetCurrency)
+    ? byCurrency.length > 1
+      ? byCurrency.map((b) => formatMoney(b.remaining, b.currency)).join(' + ')
+      : formatMoney(summary.totalBudgetRemaining, summary.budgetCurrency)
     : useMonth
       ? formatTokens(summary.totalMonthRemaining)
       : useMinute
@@ -29,7 +32,13 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
         : '待刷新';
 
   const pct = useBudget
-    ? Math.min(100, Math.max(0, (summary.totalBudgetRemaining / summary.totalBudgetLimit) * 100))
+    ? byCurrency.length > 0
+      ? (() => {
+          const sumRem = byCurrency.reduce((acc, b) => acc + b.remaining, 0);
+          const sumLim = byCurrency.reduce((acc, b) => acc + b.limit, 0);
+          return sumLim > 0 ? Math.min(100, Math.max(0, (sumRem / sumLim) * 100)) : null;
+        })()
+      : Math.min(100, Math.max(0, (summary.totalBudgetRemaining / summary.totalBudgetLimit) * 100))
     : useMonth && summary.totalMonthLimit > 0
       ? Math.min(100, Math.max(0, (summary.totalMonthRemaining / summary.totalMonthLimit) * 100))
       : useMinute && summary.totalMinuteLimit > 0
@@ -37,7 +46,11 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
         : null;
 
   const subCaption = useBudget
-    ? `已采集 ${summary.keysWithBudget}/${summary.enabledKeys} 个 · 总预算 ${formatMoney(summary.totalBudgetLimit, summary.budgetCurrency)}`
+    ? byCurrency.length > 1
+      ? `已采集 ${summary.keysWithBudget}/${summary.enabledKeys} 个 · 总预算 ${byCurrency
+          .map((b) => formatMoney(b.limit, b.currency))
+          .join(' + ')}`
+      : `已采集 ${summary.keysWithBudget}/${summary.enabledKeys} 个 · 总预算 ${formatMoney(summary.totalBudgetLimit, summary.budgetCurrency)}`
     : useMonth
       ? `已采集 ${summary.keysWithMonthQuota}/${summary.enabledKeys} 个 · 总限额 ${formatTokens(summary.totalMonthLimit)}`
       : useMinute
@@ -70,7 +83,11 @@ export function SummaryStrip({ summary }: SummaryStripProps) {
           <Gauge className="w-4 h-4 text-[#E05A2B]" />
         </div>
         <div className="flex items-baseline justify-between gap-2 tabular-nums">
-          <span className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1C1B18]">
+          <span
+            className={`${
+              byCurrency.length > 1 ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
+            } font-semibold tracking-tight text-[#1C1B18] truncate`}
+          >
             {primaryDisplay}
           </span>
           {pct !== null && (

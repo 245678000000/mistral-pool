@@ -31,7 +31,7 @@ describe('Mistral 官方预算采集与解析（billing.ts）', () => {
     const mockVibeFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes('/api/vibe/whoami')) {
-        return new Response(JSON.stringify({ plan_name: 'Pro', plan_type: 'pro' }), { status: 200 });
+        return new Response(JSON.stringify({ plan_name: 'INDIVIDUAL', plan_type: 'chat' }), { status: 200 });
       }
       if (url.includes('/v1/billing/budget')) {
         return new Response(
@@ -47,15 +47,15 @@ describe('Mistral 官方预算采集与解析（billing.ts）', () => {
 
     const vibeInfo = await fetchKeyBudgetInfo('vibe-key-1', 'https://api.mistral.ai', mockVibeFetch, 1000);
     expect(vibeInfo?.keyType).toBe('vibe');
-    expect(vibeInfo?.planName).toBe('Pro');
+    expect(vibeInfo?.planName).toBe('INDIVIDUAL');
     expect(getActiveBudgetBucket(vibeInfo)?.kind).toBe('vibe');
     expect(getActiveBudgetBucket(vibeInfo)?.bucket.remainingBudget).toBe(294);
 
-    // 模拟普通 Studio API Key：whoami 返回 401，但 /v1/billing/budget 返回 200
+    // 模拟真实线上场景：普通 Studio API Key 调 whoami 也返回 200，但 plan_type 为 "api"（plan_name 为 FREE / PAY_AS_YOU_GO）
     const mockStudioFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes('/api/vibe/whoami')) {
-        return new Response('Unauthorized', { status: 401 });
+        return new Response(JSON.stringify({ plan_name: 'PAY_AS_YOU_GO', plan_type: 'api' }), { status: 200 });
       }
       if (url.includes('/v1/billing/budget')) {
         return new Response(

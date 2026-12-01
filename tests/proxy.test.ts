@@ -421,7 +421,7 @@ describe('handleProxyRequest 代理转发与故障转移', () => {
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes('/api/vibe/whoami')) {
-        return new Response(JSON.stringify({ plan_name: 'Pro' }), { status: 200 });
+        return new Response(JSON.stringify({ plan_name: 'INDIVIDUAL', plan_type: 'chat' }), { status: 200 });
       }
       if (url.includes('/v1/billing/budget')) {
         return new Response(
